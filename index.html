@@ -1,0 +1,667 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VIP Calling</title>
+
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+
+<style>
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    background: #10101c;
+    color: white;
+    font-family: Arial, sans-serif;
+    min-height: 100vh;
+}
+
+header {
+    background: #171725;
+    padding: 20px;
+    font-size: 25px;
+    font-weight: bold;
+    border-bottom: 1px solid #333;
+}
+
+.container {
+    max-width: 480px;
+    margin: auto;
+    padding: 22px;
+}
+
+.status {
+    text-align: center;
+    color: #aaa;
+    margin: 10px 0 25px;
+    font-size: 14px;
+}
+
+.card {
+    background: #1d1d2d;
+    border-radius: 20px;
+    padding: 22px;
+    margin-bottom: 18px;
+}
+
+h2 {
+    text-align: center;
+    margin-bottom: 20px;
+}
+
+label {
+    display: block;
+    color: #bbb;
+    margin: 14px 0 7px;
+    font-size: 14px;
+}
+
+input {
+    width: 100%;
+    padding: 15px;
+    border-radius: 12px;
+    border: 1px solid #444;
+    background: #10101c;
+    color: white;
+    font-size: 16px;
+    outline: none;
+}
+
+button {
+    border: none;
+    border-radius: 13px;
+    padding: 15px;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+    color: white;
+}
+
+button:disabled {
+    opacity: .45;
+}
+
+.primary {
+    background: #7052e8;
+    width: 100%;
+    margin-top: 18px;
+}
+
+.video {
+    background: #2879d0;
+}
+
+.danger {
+    background: #e63c5d;
+}
+
+.secondary {
+    background: #343448;
+}
+
+.buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 14px;
+}
+
+.call-screen {
+    text-align: center;
+    padding: 25px 0;
+}
+
+.avatar {
+    width: 110px;
+    height: 110px;
+    background: #343052;
+    border-radius: 50%;
+    margin: 20px auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 52px;
+}
+
+.timer {
+    font-size: 36px;
+    font-weight: bold;
+    margin: 20px;
+}
+
+#message {
+    color: #c4b4ff;
+    text-align: center;
+    margin: 15px 0;
+    min-height: 22px;
+    overflow-wrap: anywhere;
+}
+
+video {
+    width: 100%;
+    background: #080810;
+    border-radius: 15px;
+    margin-top: 12px;
+    max-height: 250px;
+    object-fit: cover;
+}
+
+.hidden {
+    display: none !important;
+}
+
+.small {
+    color: #999;
+    font-size: 12px;
+    line-height: 1.6;
+    margin-top: 15px;
+}
+</style>
+</head>
+
+<body>
+
+<header>☎ VIP Calling</header>
+
+<div class="container">
+
+<div class="status" id="serverStatus">
+Connecting to VIP Server...
+</div>
+
+<div class="card" id="loginBox">
+<h2>My Calling ID</h2>
+
+<label>Your VIP ID</label>
+<input id="myId" placeholder="Enter your Calling ID">
+
+<button class="primary" onclick="connectServer()">
+Connect
+</button>
+
+<p class="small">
+Both users must open this app and connect using their own unique IDs.
+</p>
+</div>
+
+<div class="card" id="dialBox">
+<h2>Make a Call</h2>
+
+<label>Receiver's VIP ID</label>
+<input id="peerId" placeholder="Enter receiver's ID">
+
+<div class="buttons">
+<button class="primary" onclick="startCall(false)">
+Audio Call
+</button>
+
+<button class="video" onclick="startCall(true)">
+Video Call
+</button>
+</div>
+</div>
+
+<div class="card call-screen" id="callBox">
+<h2 id="callTitle">VIP Calling</h2>
+
+<div class="avatar">👤</div>
+
+<div id="callPerson">Waiting...</div>
+
+<div class="timer" id="timer">00:00</div>
+
+<div id="message">Ready to call</div>
+
+<video id="remoteVideo" autoplay playsinline></video>
+<video id="localVideo" autoplay muted playsinline></video>
+
+<div class="buttons">
+<button class="secondary" id="muteBtn" onclick="toggleMute()">
+🎙 Mute
+</button>
+
+<button class="secondary" id="cameraBtn" onclick="toggleCamera()">
+📷 Camera
+</button>
+
+<button class="danger" onclick="endCall()"
+style="grid-column:span 2">
+End Call
+</button>
+</div>
+</div>
+
+<div class="card hidden" id="incomingBox">
+<h2>Incoming Call</h2>
+<div id="incomingName" style="text-align:center;margin:20px"></div>
+
+<div class="buttons">
+<button class="primary" onclick="acceptCall()">Accept</button>
+<button class="danger" onclick="rejectCall()">Reject</button>
+</div>
+</div>
+
+</div>
+
+<script>
+const SERVER_URL = "https://vip-calling-server-1.onrender.com";
+
+let socket = null;
+let myId = "";
+let peerId = "";
+let pc = null;
+let localStream = null;
+let remoteStream = null;
+let pendingOffer = null;
+let pendingCandidates = [];
+let timerInterval = null;
+let seconds = 0;
+let muted = false;
+let cameraOff = false;
+let videoCall = false;
+
+const loginBox = document.getElementById("loginBox");
+const dialBox = document.getElementById("dialBox");
+const callBox = document.getElementById("callBox");
+const incomingBox = document.getElementById("incomingBox");
+
+function showMessage(text) {
+    document.getElementById("message").textContent = text;
+}
+
+function connectServer() {
+    myId = document.getElementById("myId").value.trim();
+
+    if (!myId) {
+        alert("Please enter your VIP ID");
+        return;
+    }
+
+    if (!window.isSecureContext) {
+        alert("Please open this app using HTTPS in Chrome.");
+        return;
+    }
+
+    if (typeof io === "undefined") {
+        alert("Socket.IO could not load. Check your internet connection.");
+        return;
+    }
+
+    if (socket) socket.disconnect();
+
+    document.getElementById("serverStatus").textContent =
+        "Connecting...";
+
+    socket = io(SERVER_URL, {
+        transports: ["websocket", "polling"],
+        reconnection: true,
+        timeout: 20000
+    });
+
+    socket.on("connect", () => {
+        document.getElementById("serverStatus").textContent =
+            "🟢 Connected to VIP Server";
+
+        socket.emit("join", myId);
+
+        loginBox.classList.add("hidden");
+        dialBox.classList.remove("hidden");
+    });
+
+    socket.on("connect_error", error => {
+        document.getElementById("serverStatus").textContent =
+            "🔴 Connection Error: " + error.message;
+    });
+
+    socket.on("disconnect", () => {
+        document.getElementById("serverStatus").textContent =
+            "🔴 Server Disconnected";
+    });
+
+    socket.on("joined", id => {
+        console.log("Joined as:", id);
+    });
+
+    socket.on("offer", async data => {
+        if (pc || pendingOffer) {
+            socket.emit("end", { to: data.from });
+            return;
+        }
+
+        peerId = data.from;
+        pendingOffer = data.offer;
+
+        videoCall = data.offer.sdp.includes("m=video");
+
+        document.getElementById("incomingName").textContent =
+            "Call from " + peerId;
+
+        incomingBox.classList.remove("hidden");
+    });
+
+    socket.on("answer", async data => {
+        try {
+            if (!pc) return;
+
+            await pc.setRemoteDescription(
+                new RTCSessionDescription(data.answer)
+            );
+
+            for (const candidate of pendingCandidates) {
+                await pc.addIceCandidate(candidate);
+            }
+
+            pendingCandidates = [];
+
+            showMessage("Call Connected");
+        } catch (error) {
+            showMessage("Answer Error: " + error.message);
+        }
+    });
+
+    socket.on("ice", async data => {
+        try {
+            if (!pc) return;
+
+            const candidate =
+                new RTCIceCandidate(data.candidate);
+
+            if (pc.remoteDescription) {
+                await pc.addIceCandidate(candidate);
+            } else {
+                pendingCandidates.push(candidate);
+            }
+        } catch (error) {
+            console.log("ICE Error:", error);
+        }
+    });
+
+    socket.on("end", () => {
+        showMessage("Other person ended the call");
+        cleanupCall();
+    });
+}
+
+async function getCallMedia(withVideo) {
+    if (!navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia) {
+        throw new Error(
+            "Microphone/Camera unavailable. Open this app in Chrome using HTTPS."
+        );
+    }
+
+    return await navigator.mediaDevices.getUserMedia({
+        audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+        },
+        video: withVideo
+            ? { facingMode: "user" }
+            : false
+    });
+}
+
+function createPeerConnection() {
+    pc = new RTCPeerConnection({
+        iceServers: [
+            { urls: "stun:stun.l.google.com:19302" },
+            { urls: "stun:stun1.l.google.com:19302" }
+        ]
+    });
+
+    remoteStream = new MediaStream();
+
+    document.getElementById("remoteVideo").srcObject =
+        remoteStream;
+
+    pc.ontrack = event => {
+        event.streams[0].getTracks().forEach(track => {
+            remoteStream.addTrack(track);
+        });
+    };
+
+    pc.onicecandidate = event => {
+        if (event.candidate && socket && peerId) {
+            socket.emit("ice", {
+                to: peerId,
+                candidate: event.candidate
+            });
+        }
+    };
+
+    pc.onconnectionstatechange = () => {
+        console.log("Call state:", pc.connectionState);
+
+        if (pc.connectionState === "connected") {
+            showMessage("🟢 Call Connected");
+        }
+
+        if (pc.connectionState === "failed") {
+            showMessage("Connection failed. TURN server may be required.");
+        }
+    };
+}
+
+async function startCall(withVideo) {
+    try {
+        if (!socket || !socket.connected) {
+            alert("Please connect to the server first.");
+            return;
+        }
+
+        peerId = document.getElementById("peerId").value.trim();
+
+        if (!peerId || peerId === myId) {
+            alert("Enter a valid receiver ID.");
+            return;
+        }
+
+        videoCall = withVideo;
+
+        showCallScreen("Calling " + peerId);
+
+        showMessage("Requesting microphone permission...");
+
+        localStream = await getCallMedia(withVideo);
+
+        document.getElementById("localVideo").srcObject =
+            localStream;
+
+        createPeerConnection();
+
+        localStream.getTracks().forEach(track => {
+            pc.addTrack(track, localStream);
+        });
+
+        const offer = await pc.createOffer();
+
+        await pc.setLocalDescription(offer);
+
+        socket.emit("offer", {
+            to: peerId,
+            offer: offer
+        });
+
+        showMessage("Calling... Waiting for answer");
+
+    } catch (error) {
+        showMessage("Call Error: " + error.message);
+        console.error(error);
+        cleanupCall();
+    }
+}
+
+async function acceptCall() {
+    try {
+        incomingBox.classList.add("hidden");
+
+        showCallScreen("Connected with " + peerId);
+
+        showMessage("Starting microphone...");
+
+        localStream = await getCallMedia(videoCall);
+
+        document.getElementById("localVideo").srcObject =
+            localStream;
+
+        createPeerConnection();
+
+        localStream.getTracks().forEach(track => {
+            pc.addTrack(track, localStream);
+        });
+
+        await pc.setRemoteDescription(
+            new RTCSessionDescription(pendingOffer)
+        );
+
+        for (const candidate of pendingCandidates) {
+            await pc.addIceCandidate(candidate);
+        }
+
+        pendingCandidates = [];
+
+        const answer = await pc.createAnswer();
+
+        await pc.setLocalDescription(answer);
+
+        socket.emit("answer", {
+            to: peerId,
+            answer: answer
+        });
+
+        pendingOffer = null;
+
+        showMessage("Answer sent. Connecting...");
+
+    } catch (error) {
+        showMessage("Call Error: " + error.message);
+        console.error(error);
+        cleanupCall();
+    }
+}
+
+function rejectCall() {
+    if (socket && peerId) {
+        socket.emit("end", { to: peerId });
+    }
+
+    pendingOffer = null;
+    incomingBox.classList.add("hidden");
+}
+
+function showCallScreen(title) {
+    dialBox.classList.add("hidden");
+    callBox.classList.remove("hidden");
+
+    document.getElementById("callTitle").textContent = title;
+    document.getElementById("callPerson").textContent = peerId;
+
+    startTimer();
+}
+
+function startTimer() {
+    clearInterval(timerInterval);
+    seconds = 0;
+
+    document.getElementById("timer").textContent = "00:00";
+
+    timerInterval = setInterval(() => {
+        seconds++;
+
+        const min = String(Math.floor(seconds / 60)).padStart(2, "0");
+        const sec = String(seconds % 60).padStart(2, "0");
+
+        document.getElementById("timer").textContent =
+            min + ":" + sec;
+    }, 1000);
+}
+
+function toggleMute() {
+    if (!localStream) return;
+
+    muted = !muted;
+
+    localStream.getAudioTracks().forEach(track => {
+        track.enabled = !muted;
+    });
+
+    document.getElementById("muteBtn").textContent =
+        muted ? "🔇 Unmute" : "🎙 Mute";
+}
+
+function toggleCamera() {
+    if (!localStream) return;
+
+    const tracks = localStream.getVideoTracks();
+
+    if (!tracks.length) {
+        alert("This is an audio-only call.");
+        return;
+    }
+
+    cameraOff = !cameraOff;
+
+    tracks.forEach(track => {
+        track.enabled = !cameraOff;
+    });
+
+    document.getElementById("cameraBtn").textContent =
+        cameraOff ? "📷 Camera On" : "📷 Camera Off";
+}
+
+function endCall() {
+    if (socket && peerId) {
+        socket.emit("end", { to: peerId });
+    }
+
+    cleanupCall();
+}
+
+function cleanupCall() {
+    clearInterval(timerInterval);
+
+    if (pc) {
+        pc.close();
+        pc = null;
+    }
+
+    if (localStream) {
+        localStream.getTracks().forEach(track => track.stop());
+        localStream = null;
+    }
+
+    if (remoteStream) {
+        remoteStream.getTracks().forEach(track => track.stop());
+        remoteStream = null;
+    }
+
+    document.getElementById("localVideo").srcObject = null;
+    document.getElementById("remoteVideo").srcObject = null;
+
+    document.getElementById("timer").textContent = "00:00";
+
+    pendingCandidates = [];
+    pendingOffer = null;
+    muted = false;
+    cameraOff = false;
+
+    document.getElementById("muteBtn").textContent = "🎙 Mute";
+    document.getElementById("cameraBtn").textContent = "📷 Camera";
+
+    callBox.classList.add("hidden");
+    incomingBox.classList.add("hidden");
+    dialBox.classList.remove("hidden");
+
+    showMessage("Call ended");
+}
+</script>
+
+</body>
+</html>
